@@ -36,7 +36,7 @@ class SessionExtendTests(unittest.TestCase):
         tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                     and n.name == "handle_session_extension")
-        clicks, releases = [], []
+        moves, presses, releases, logs = [], [], [], []
         context = dict(
             fishing_generation=0, session_extension_last_click=0,
             fishing_paused=False, bite_check_active=threading.Event(),
@@ -46,8 +46,10 @@ class SessionExtendTests(unittest.TestCase):
             resource_path=lambda filename: str(ROOT / filename),
             extension_dialog_visible=extension_dialog_visible,
             left_up=lambda: releases.append(True),
-            pyautogui=SimpleNamespace(click=lambda x, y: clicks.append((x, y))),
-            safe_log=lambda message: None,
+            _send_mouse_event=lambda flags: presses.append(flags),
+            MOUSEEVENTF_LEFTDOWN=2,
+            pyautogui=SimpleNamespace(moveTo=lambda x, y: moves.append((x, y))),
+            safe_log=lambda message: logs.append(message),
             time=SimpleNamespace(monotonic=time.monotonic, sleep=lambda seconds: None),
             window_left=0, window_top=0,
         )
@@ -68,8 +70,22 @@ class SessionExtendTests(unittest.TestCase):
             self.assertEqual(context["fishing_generation"], expected_generation)
             self.assertEqual(context["session_extension_rebaseline"].is_set(), biting)
             self.assertFalse(context["session_extension_active"].is_set())
-        self.assertEqual(clicks, [(1040, 589)] * 3)
-        self.assertEqual(len(releases), 3)
+        self.assertEqual(moves, [(1040, 589)] * 3)
+        self.assertEqual(presses, [2] * 3)
+        self.assertEqual(len(releases), 6)  # 放開釣線一次、按鈕放開一次。
+        self.assertEqual(sum("提示已關閉" in message for message in logs), 3)
+
+        # 游標到位但遊戲忽略第一次按鍵：不能誤報成功，仍要允許重試。
+        context["session_extension_last_click"] = 0
+        context["capture_game_frame"] = lambda: self.modal
+        self.assertTrue(context["handle_session_extension"](self.modal))
+        self.assertIn("提示仍在", logs[-1])
+        context["session_extension_last_click"] = 0
+        frames = iter([self.modal, self.blank])
+        context["capture_game_frame"] = lambda: next(frames)
+        self.assertTrue(context["handle_session_extension"](self.modal))
+        self.assertIn("提示已關閉", logs[-1])
+        self.assertEqual(len(presses), 5)
         self.assertFalse(context["handle_session_extension"](self.blank))
 
 

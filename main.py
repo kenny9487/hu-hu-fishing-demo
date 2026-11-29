@@ -1324,8 +1324,8 @@ def handle_session_extension(frame=None):
     with session_extension_lock:
         if session_extension_active.is_set():
             return True
-        if time.monotonic() - session_extension_last_click < 2.0:
-            return True  # 點擊後視窗消失前不再點第二次。
+        if time.monotonic() - session_extension_last_click < 1.0:
+            return True  # 留出畫面反應時間；若視窗仍在，稍後再試。
         if win32gui.GetForegroundWindow() != hwnd or not extension_dialog_visible(capture_game_frame(), template):
             return False  # 點擊前重新確認，避免點到其他畫面。
         session_extension_active.set()
@@ -1338,15 +1338,27 @@ def handle_session_extension(frame=None):
             left_up()  # F1 抛竿／收線時可能仍按住滑鼠左鍵。
             if win32gui.GetForegroundWindow() != hwnd:
                 return True
+            # 游標移到按鈕不代表遊戲收到點擊；改用釣魚時相同的 SendInput，
+            # 按住一小段時間讓遊戲有機會讀到滑鼠狀態，再以畫面確認結果。
+            pyautogui.moveTo(window_left + 1040, window_top + 589)
+            time.sleep(0.08)
+            if win32gui.GetForegroundWindow() != hwnd:
+                return True
             session_extension_last_click = time.monotonic()
-            pyautogui.click(window_left + 1040, window_top + 589)
-            safe_log("⏱ 已按『是』，延長本局遊戲 60 分鐘")
-            # 等畫面關閉後才允許新一輪抛竿或 F3 的 A 操作。
-            for _ in range(25):
+            _send_mouse_event(MOUSEEVENTF_LEFTDOWN)  # 不使用 left_down：F3 模式下釣魚處於暫停。
+            try:
+                time.sleep(0.15)
+            finally:
+                left_up()
+            # 只有提示真的消失才記錄成功；若點擊被忽略，留給下一輪重試。
+            for _ in range(8):
                 time.sleep(0.12)
-                if (win32gui.GetForegroundWindow() != hwnd or
-                        not extension_dialog_visible(capture_game_frame(), template)):
-                    break
+                if win32gui.GetForegroundWindow() != hwnd:
+                    return True
+                if not extension_dialog_visible(capture_game_frame(), template):
+                    safe_log("⏱ 延長本局提示已關閉（已按『是』）")
+                    return True
+            safe_log("⚠️ 已嘗試按『是』但提示仍在，將再次嘗試；請確認遊戲與程式權限相同")
             return True
         finally:
             session_extension_active.clear()
