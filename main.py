@@ -478,6 +478,18 @@ def left_click():
         fishing_sleep(0.05)
     finally:
         left_up()
+
+
+def start_cast(near):
+    """遠拋維持原本長按；近拋只短按一次，後續等待流程不變。"""
+    left_down()
+    if near:
+        try:
+            fishing_sleep(0.12)
+        finally:
+            left_up()
+
+
 def move_mouse_abs(x, y):
     sx = ctypes.windll.user32.GetSystemMetrics(0)
     sy = ctypes.windll.user32.GetSystemMetrics(1)
@@ -849,10 +861,11 @@ def auto_fish_once():
     bucket_trigger = BucketFullTrigger()
     bait_trigger = BucketFullTrigger(template_name="bait_empty_template.png")
 
-    # === 第一步：执行抛竿 ===
+    # 每竿固定使用起竿時的設定，F5 切換只影響下一竿。
+    cast_near = cast_distance_near
     fishing_sleep(0.1)
-    left_down()
-    print("🎣 抛竿中...")
+    start_cast(cast_near)
+    print(f"🎣 拋竿中...（{'近' if cast_near else '遠'}）")
 
     # 等待抛竿動畫；只根據魚桶滿／魚餌不足的明確提示暫停。
     fishing_sleep(1.0)
@@ -870,15 +883,17 @@ def auto_fish_once():
         fishing_sleep(0.1)
 
     if blocked:
-        left_up()
+        if not cast_near:
+            left_up()
         return handle_blocked(blocked)
 
     # ──────────────── 继续正常钓鱼流程 ────────────────
     # 等待抛竿完全结束
     fishing_sleep(random.uniform(1.0, 1.5))
 
-    # 站立釣魚測試：拋竿後不送方向鍵。
-    left_up()
+    # 站立釣魚測試：拋竿後不送方向鍵；近拋已在短按後放開。
+    if not cast_near:
+        left_up()
 
 
     # 抛竿動作結束後才開始計算等待上鉤的時間。
@@ -1275,7 +1290,8 @@ class LogWindow:
 
         # 插入带颜色的指示灯 + 文字
         self.status_text.insert(tk.END, indicator_symbol, indicator_tag)
-        self.status_text.insert(tk.END, status_message + f" | F3 防踢: {'開' if anti_kick_enabled else '關'}")
+        self.status_text.insert(tk.END, status_message + f" | F3 防踢: {'開' if anti_kick_enabled else '關'}"
+                                + f" | F5 拋竿: {'近' if cast_distance_near else '遠'}")
 
         self.status_text.config(state=tk.DISABLED)
 
@@ -1287,6 +1303,9 @@ log_window = None
 fishing_paused = True
 pause_reason = ""
 fishing_generation = 0
+cast_distance_near = False  # 預設遠拋，沿用目前的長按方式。
+cast_toggle_lock = threading.Lock()
+cast_last_toggle = 0.0
 fishing_context = threading.local()
 anti_kick_enabled = False
 anti_kick_wakeup = threading.Event()
@@ -1495,7 +1514,7 @@ if __name__ == "__main__":
     safe_log("🦊 狐狐附身...")
     if loaded_daily_total is not None:
         safe_log(f"📖 已載入今日累計：{loaded_daily_total} 條")
-    safe_log("✅ F1 釣魚開關、F2 結束、F3 防踢開關")
+    safe_log("✅ F1 釣魚開關、F2 結束、F3 防踢開關、F5 遠／近拋切換（預設遠）")
     safe_log("请将窗口切回至猛兽派对...")
     safe_log(f"游戏窗口分辨率: {window_width}x{window_height}")
     safe_log("面朝小河，拿起鱼竿，准备好钓饵     按 F1 请🦊狐狐附身钓鱼")
@@ -1537,6 +1556,20 @@ if __name__ == "__main__":
                 log_window.log_queue.put("__status_update__")
 
     keyboard.add_hotkey('F3', toggle_anti_kick)
+
+    def toggle_cast_distance(e=None):
+        global cast_distance_near, cast_last_toggle
+        with cast_toggle_lock:
+            now = time.monotonic()
+            if now - cast_last_toggle < 0.8:
+                return  # 避免按住 F5 時被鍵盤自動重複切換。
+            cast_last_toggle = now
+            cast_distance_near = not cast_distance_near
+            safe_log(f"🎣 F5 拋竿距離：{'近（短按一次）' if cast_distance_near else '遠（原本長按）'}；下一竿生效")
+            if log_window:
+                log_window.log_queue.put("__status_update__")
+
+    keyboard.add_hotkey('F5', toggle_cast_distance)
     threading.Thread(target=anti_kick_loop, daemon=True).start()
     threading.Thread(target=session_extension_loop, daemon=True).start()
 
